@@ -1,0 +1,69 @@
+import {existsSync, readFileSync, statSync} from 'node:fs';
+import {extname, join, resolve, sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const distDir = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+export function send(response, status, body) {
+  response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
+  response.end(JSON.stringify(body));
+}
+
+export async function readJsonBody(request) {
+  let raw = '';
+  for await (const chunk of request) raw += chunk;
+  return raw.trim() ? JSON.parse(raw) : null;
+}
+
+function sendStatic(response, filePath, headOnly) {
+  const ext = extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  const content = readFileSync(filePath);
+  response.writeHead(200, {
+    'content-type': contentType,
+    'content-length': content.length,
+  });
+  response.end(headOnly ? undefined : content);
+}
+
+export function serveFrontend(request, response, pathname) {
+  const headOnly = request.method === 'HEAD';
+  const cleanPath = decodeURIComponent(pathname).replace(/^\/+/, '');
+  const targetPath = resolve(distDir, cleanPath || 'index.html');
+
+  if (targetPath !== distDir && !targetPath.startsWith(`${distDir}${sep}`)) {
+    response.writeHead(403, {'content-type': 'text/plain; charset=utf-8'});
+    return response.end('Forbidden');
+  }
+
+  if (existsSync(targetPath) && statSync(targetPath).isFile()) {
+    return sendStatic(response, targetPath, headOnly);
+  }
+
+  if (!extname(pathname)) {
+    const indexPath = join(distDir, 'index.html');
+    if (existsSync(indexPath)) {
+      return sendStatic(response, indexPath, headOnly);
+    }
+  }
+
+  response.writeHead(404, {'content-type': 'text/plain; charset=utf-8'});
+  return response.end('Not found');
+}
